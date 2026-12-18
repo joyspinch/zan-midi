@@ -1,0 +1,7 @@
+{
+  "midi_core": {
+    "arc": true,
+    "out": "tests/conformance/midi_core.out",
+    "src": "tests/conformance/midi_core.zan"
+  }
+}
