@@ -4,3 +4,4 @@ version = "0.1.0"
 description = "Cross-platform MIDI 1.0 device I/O and Standard MIDI File (SMF) codec for Zan"
 author = "Zan Standard Library Team"
 license = "MIT"
+capabilities = ["File", "Native"]
