@@ -16,7 +16,7 @@ public class PlatformMidiTransport : IMidiTransport {
         return "macOS.CoreMIDI";
 #elif WINDOWS
         return "Windows.WinMM.MIDI";
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         return "Linux.ALSA.RawMIDI";
 #else
         return "Unsupported.MIDI";
@@ -57,7 +57,7 @@ public class PlatformMidiTransport : IMidiTransport {
                 for (int i = 0; i < nOut; i = i + 1) { ports.Add(new MidiPortInfo(i, "MIDI Output #" + i.ToString(), false)); }
             }
         }
-#elif LINUX
+#elif LINUX && !ANDROID && !OHOS
         try {
             List<string> files = Directory.GetFiles("/dev/snd");
             int idx = 0;
