@@ -10,6 +10,9 @@ public class PlatformMidiTransport : IMidiTransport {
     private object sync = new object();
     private bool open = false;
     private nint winMidiOut = (nint)0;
+    private int macClient = 0;
+    private int macOutPort = 0;
+    private int macDest = 0;
 
     public string TransportName() {
 #if MACOS
@@ -75,7 +78,59 @@ public class PlatformMidiTransport : IMidiTransport {
     public bool OpenOutput(int portIndex) {
         lock (this.sync) {
             if (this.open) { return true; }
-#if WINDOWS
+#if MACOS
+            if (portIndex < 0) { return false; }
+            nint cm = Interop.Load("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI");
+            nint cf = Interop.Load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
+            if (cm == (nint)0 || cf == (nint)0) { return false; }
+            nint fnNumDst = Interop.Symbol(cm, "MIDIGetNumberOfDestinations");
+            nint fnGetDst = Interop.Symbol(cm, "MIDIGetDestination");
+            nint fnClientCreate = Interop.Symbol(cm, "MIDIClientCreate");
+            nint fnOutPortCreate = Interop.Symbol(cm, "MIDIOutputPortCreate");
+            nint fnClientDispose = Interop.Symbol(cm, "MIDIClientDispose");
+            nint fnCfStr = Interop.Symbol(cf, "CFStringCreateWithCString");
+            nint fnCfRel = Interop.Symbol(cf, "CFRelease");
+            if (fnNumDst == (nint)0 || fnGetDst == (nint)0 || fnClientCreate == (nint)0 || fnOutPortCreate == (nint)0 || fnCfStr == (nint)0) {
+                return false;
+            }
+            long nDst = NativeMemory.InvokeWithCC<long>("c", fnNumDst);
+            if ((long)portIndex >= nDst) { return false; }
+            int dest = NativeMemory.InvokeWithCC<int>("c", fnGetDst, (long)portIndex);
+            if (dest == 0) { return false; }
+
+            nint cName = Marshal.StringToHGlobalUtf8("ZanMidiClient");
+            nint cfName = NativeMemory.InvokeWithCC<nint>("c", fnCfStr, (nint)0, cName, 0x08000100);
+            Marshal.FreeHGlobal(cName);
+            if (cfName == (nint)0) { return false; }
+
+            nint clientOut = NativeMemory.Alloc(4);
+            nint portOut = NativeMemory.Alloc(4);
+            Marshal.WriteInt32(clientOut, 0);
+            Marshal.WriteInt32(portOut, 0);
+            int crc = NativeMemory.InvokeWithCC<int>("c", fnClientCreate, cfName, (nint)0, (nint)0, clientOut);
+            int client = Marshal.ReadInt32(clientOut);
+            int prc = -1;
+            int outPort = 0;
+            if (crc == 0 && client != 0) {
+                prc = NativeMemory.InvokeWithCC<int>("c", fnOutPortCreate, client, cfName, portOut);
+                outPort = Marshal.ReadInt32(portOut);
+            }
+            NativeMemory.Free(portOut);
+            NativeMemory.Free(clientOut);
+            if (fnCfRel != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnCfRel, cfName); }
+
+            if (crc != 0 || prc != 0 || client == 0 || outPort == 0) {
+                if (client != 0 && fnClientDispose != (nint)0) {
+                    NativeMemory.InvokeWithCC<int>("c", fnClientDispose, client);
+                }
+                return false;
+            }
+            this.macClient = client;
+            this.macOutPort = outPort;
+            this.macDest = dest;
+            this.open = true;
+            return true;
+#elif WINDOWS
             nint mm = Interop.Load("winmm.dll");
             if (mm == (nint)0) { return false; }
             nint fnOpen = Interop.Symbol(mm, "midiOutOpen");
@@ -98,7 +153,22 @@ public class PlatformMidiTransport : IMidiTransport {
     public void Close() {
         lock (this.sync) {
             if (!this.open) { return; }
-#if WINDOWS
+#if MACOS
+            nint cm = Interop.Load("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI");
+            if (cm != (nint)0) {
+                if (this.macOutPort != 0) {
+                    nint fnPortDispose = Interop.Symbol(cm, "MIDIPortDispose");
+                    if (fnPortDispose != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnPortDispose, this.macOutPort); }
+                }
+                if (this.macClient != 0) {
+                    nint fnClientDispose = Interop.Symbol(cm, "MIDIClientDispose");
+                    if (fnClientDispose != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnClientDispose, this.macClient); }
+                }
+            }
+            this.macOutPort = 0;
+            this.macClient = 0;
+            this.macDest = 0;
+#elif WINDOWS
             if (this.winMidiOut != (nint)0) {
                 nint mm = Interop.Load("winmm.dll");
                 if (mm != (nint)0) {
@@ -120,7 +190,32 @@ public class PlatformMidiTransport : IMidiTransport {
         if (message == null) { return false; }
         lock (this.sync) {
             if (!this.open) { return false; }
-#if WINDOWS
+#if MACOS
+            if (this.macOutPort == 0 || this.macDest == 0) { return false; }
+            nint cm = Interop.Load("/System/Library/Frameworks/CoreMIDI.framework/CoreMIDI");
+            if (cm == (nint)0) { return false; }
+            nint fnInit = Interop.Symbol(cm, "MIDIPacketListInit");
+            nint fnAdd = Interop.Symbol(cm, "MIDIPacketListAdd");
+            nint fnSend = Interop.Symbol(cm, "MIDISend");
+            if (fnInit == (nint)0 || fnAdd == (nint)0 || fnSend == (nint)0) { return false; }
+            byte[] raw = message.ToBytes();
+            if (raw == null || raw.Length == 0) { return false; }
+            nint pktList = NativeMemory.Alloc(512);
+            nint dataBuf = NativeMemory.Alloc(raw.Length);
+            NativeMemory.Fill(pktList, 0, 512);
+            NativeMemory.Copy(dataBuf, (nint)raw, raw.Length);
+            nint cur = NativeMemory.InvokeWithCC<nint>("c", fnInit, pktList);
+            int rc = -1;
+            if (cur != (nint)0) {
+                nint next = NativeMemory.InvokeWithCC<nint>("c", fnAdd, pktList, 512L, cur, 0L, (long)raw.Length, dataBuf);
+                if (next != (nint)0) {
+                    rc = NativeMemory.InvokeWithCC<int>("c", fnSend, this.macOutPort, this.macDest, pktList);
+                }
+            }
+            NativeMemory.Free(dataBuf);
+            NativeMemory.Free(pktList);
+            return rc == 0;
+#elif WINDOWS
             nint mm = Interop.Load("winmm.dll");
             if (mm == (nint)0) { return false; }
             nint fnSend = Interop.Symbol(mm, "midiOutShortMsg");
