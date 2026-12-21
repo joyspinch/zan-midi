@@ -2,11 +2,9 @@ using System;
 using System.Collections.Generic;
 using Zan.Midi;
 using Zan.Midi.File;
-using Zan.Midi.Testing;
 
 public class Program {
     public static int Main() {
-        // 1. MidiMessage 编解码往返
         MidiMessage noteOn = MidiMessage.NoteOn(1, 60, 100);
         byte[] raw = noteOn.ToBytes();
         MidiMessage parsed = MidiMessage.Parse(raw);
@@ -14,7 +12,6 @@ public class Program {
         int pVel = parsed != null ? parsed.Data2 : -1;
         Console.WriteLine("msg=" + raw.Length.ToString() + "|" + pNote.ToString() + "|" + pVel.ToString());
 
-        // 2. SMF 标准 MIDI 文件编解码往返
         MidiFile mf = new MidiFile(480)
             .AddEvent(0, MidiMessage.ProgramChange(0, 1))
             .AddEvent(0, MidiMessage.NoteOn(0, 60, 96))
@@ -26,18 +23,16 @@ public class Program {
         int lastDelta = (dec != null && dec.Events.Count >= 3) ? dec.Events[2].DeltaTicks : -1;
         Console.WriteLine("smf=" + tpq.ToString() + "|" + evCount.ToString() + "|" + lastDelta.ToString());
 
-        // 3. MockMidiTransport 输出测试
-        MockMidiTransport mock = new MockMidiTransport();
-        MidiDevice dev = new MidiDevice(mock);
+        MidiDevice dev = MidiDevice.CreateSimulated();
         dev.OpenOutput(0);
         dev.NoteOn(0, 64, 110);
         dev.NoteOff(0, 64);
         dev.Dispose();
-        Console.WriteLine("dev=" + mock.SentCount.ToString() + "|" + (dev.IsOpen ? "1" : "0"));
+        Console.WriteLine("dev=" + dev.SentCount.ToString() + "|" + (dev.IsOpen ? "1" : "0"));
 
-        // 4. 原生平台探测
-        PlatformMidiTransport native = new PlatformMidiTransport();
-        Console.WriteLine("native=" + (native.TransportName().Length > 0 ? "1" : "0"));
+        MidiDevice native = new MidiDevice();
+        Console.WriteLine("native=" + (native.TransportName.Length > 0 ? "1" : "0"));
+        native.Dispose();
         return 0;
     }
 }
