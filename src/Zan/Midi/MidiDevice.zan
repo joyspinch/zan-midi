@@ -151,47 +151,66 @@ public class MidiDevice : IDisposable {
             if (dest == 0) { return false; }
 
             nint cName = Marshal.StringToHGlobalUtf8("ZanMidiClient");
-            nint cfName = NativeMemory.InvokeWithCC<nint>("c", fnCfStr, (nint)0, cName, 0x08000100);
-            Marshal.FreeHGlobal(cName);
+            if (cName == (nint)0) { return false; }
+            nint cfName = (nint)0;
+            try {
+                cfName = NativeMemory.InvokeWithCC<nint>("c", fnCfStr, (nint)0, cName, 0x08000100);
+            } finally {
+                Marshal.FreeHGlobal(cName);
+            }
             if (cfName == (nint)0) { return false; }
 
-            nint clientOut = NativeMemory.Alloc(4);
-            nint portOut = NativeMemory.Alloc(4);
-            Marshal.WriteInt32(clientOut, 0);
-            Marshal.WriteInt32(portOut, 0);
-            int crc = NativeMemory.InvokeWithCC<int>("c", fnClientCreate, cfName, (nint)0, (nint)0, clientOut);
-            int client = Marshal.ReadInt32(clientOut);
-            int prc = -1;
+            nint clientOut = (nint)0;
+            nint portOut = (nint)0;
+            int client = 0;
             int outPort = 0;
-            if (crc == 0 && client != 0) {
-                prc = NativeMemory.InvokeWithCC<int>("c", fnOutPortCreate, client, cfName, portOut);
-                outPort = Marshal.ReadInt32(portOut);
-            }
-            NativeMemory.Free(portOut);
-            NativeMemory.Free(clientOut);
-            if (fnCfRel != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnCfRel, cfName); }
-
-            if (crc != 0 || prc != 0 || client == 0 || outPort == 0) {
-                if (client != 0 && fnClientDispose != (nint)0) {
+            bool adopted = false;
+            try {
+                clientOut = NativeMemory.Alloc(4);
+                portOut = NativeMemory.Alloc(4);
+                if (clientOut == (nint)0 || portOut == (nint)0) { return false; }
+                Marshal.WriteInt32(clientOut, 0);
+                Marshal.WriteInt32(portOut, 0);
+                int crc = NativeMemory.InvokeWithCC<int>("c", fnClientCreate, cfName, (nint)0, (nint)0, clientOut);
+                client = Marshal.ReadInt32(clientOut);
+                int prc = -1;
+                if (crc == 0 && client != 0) {
+                    prc = NativeMemory.InvokeWithCC<int>("c", fnOutPortCreate, client, cfName, portOut);
+                    outPort = Marshal.ReadInt32(portOut);
+                }
+                if (crc != 0 || prc != 0 || client == 0 || outPort == 0) {
+                    return false;
+                }
+                this.macClient = client;
+                this.macOutPort = outPort;
+                this.macDest = dest;
+                this.open = true;
+                adopted = true;
+                return true;
+            } finally {
+                if (portOut != (nint)0) { NativeMemory.Free(portOut); }
+                if (clientOut != (nint)0) { NativeMemory.Free(clientOut); }
+                if (fnCfRel != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnCfRel, cfName); }
+                if (!adopted && client != 0 && fnClientDispose != (nint)0) {
                     NativeMemory.InvokeWithCC<int>("c", fnClientDispose, client);
                 }
-                return false;
             }
-            this.macClient = client;
-            this.macOutPort = outPort;
-            this.macDest = dest;
-            this.open = true;
-            return true;
 #elif WINDOWS
             nint mm = Interop.Load("winmm.dll");
             if (mm == (nint)0) { return false; }
             nint fnOpen = Interop.Symbol(mm, "midiOutOpen");
             if (fnOpen == (nint)0) { return false; }
             nint outHandle = NativeMemory.Alloc(8);
-            Marshal.WriteIntPtr(outHandle, (nint)0);
-            int rc = NativeMemory.InvokeWithCC<int>("c", fnOpen, outHandle, portIndex, (nint)0, (nint)0, 0);
-            nint h = Marshal.ReadIntPtr(outHandle);
-            NativeMemory.Free(outHandle);
+            if (outHandle == (nint)0) { return false; }
+            int rc = -1;
+            nint h = (nint)0;
+            try {
+                Marshal.WriteIntPtr(outHandle, (nint)0);
+                rc = NativeMemory.InvokeWithCC<int>("c", fnOpen, outHandle, portIndex, (nint)0, (nint)0, 0);
+                h = Marshal.ReadIntPtr(outHandle);
+            } finally {
+                NativeMemory.Free(outHandle);
+            }
             if (rc != 0 || h == (nint)0) { return false; }
             this.winMidiOut = h;
             this.open = true;
@@ -222,19 +241,27 @@ public class MidiDevice : IDisposable {
             if (raw == null || raw.Length == 0) { return false; }
             nint pktList = NativeMemory.Alloc(512);
             nint dataBuf = NativeMemory.Alloc(raw.Length);
-            NativeMemory.Fill(pktList, 0, 512);
-            NativeMemory.Copy(dataBuf, (nint)raw, raw.Length);
-            nint cur = NativeMemory.InvokeWithCC<nint>("c", fnInit, pktList);
-            int rc = -1;
-            if (cur != (nint)0) {
-                nint next = NativeMemory.InvokeWithCC<nint>("c", fnAdd, pktList, 512L, cur, 0L, (long)raw.Length, dataBuf);
-                if (next != (nint)0) {
-                    rc = NativeMemory.InvokeWithCC<int>("c", fnSend, this.macOutPort, this.macDest, pktList);
-                }
+            if (pktList == (nint)0 || dataBuf == (nint)0) {
+                if (dataBuf != (nint)0) { NativeMemory.Free(dataBuf); }
+                if (pktList != (nint)0) { NativeMemory.Free(pktList); }
+                return false;
             }
-            NativeMemory.Free(dataBuf);
-            NativeMemory.Free(pktList);
-            return rc == 0;
+            try {
+                NativeMemory.Fill(pktList, 0, 512);
+                NativeMemory.Copy(dataBuf, (nint)raw, raw.Length);
+                nint cur = NativeMemory.InvokeWithCC<nint>("c", fnInit, pktList);
+                int rc = -1;
+                if (cur != (nint)0) {
+                    nint next = NativeMemory.InvokeWithCC<nint>("c", fnAdd, pktList, 512L, cur, 0L, (long)raw.Length, dataBuf);
+                    if (next != (nint)0) {
+                        rc = NativeMemory.InvokeWithCC<int>("c", fnSend, this.macOutPort, this.macDest, pktList);
+                    }
+                }
+                return rc == 0;
+            } finally {
+                NativeMemory.Free(dataBuf);
+                NativeMemory.Free(pktList);
+            }
 #elif WINDOWS
             nint mm = Interop.Load("winmm.dll");
             if (mm == (nint)0) { return false; }
