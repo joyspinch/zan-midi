@@ -13,12 +13,12 @@ public class MidiFile {
         this.TicksPerQuarterNote = ticksPerQuarterNote > 0 ? ticksPerQuarterNote : 480;
     }
 
-    public MidiFile AddEvent(int deltaTicks, MidiMessage message) {
+    public MidiFile? AddEvent(int deltaTicks, MidiMessage message) {
         if (message != null) { this.Events.Add(new MidiTrackEvent(deltaTicks, message)); }
         return this;
     }
 
-    public byte[] Encode() {
+    public byte[]? Encode() {
         List<byte> track = new List<byte>();
         for (int i = 0; i < this.Events.Count; i = i + 1) {
             MidiTrackEvent ev = this.Events[i];
@@ -52,7 +52,7 @@ public class MidiFile {
 
     public const int MaxEvents = 1000000;
 
-    public static MidiFile Decode(byte[] data) {
+    public static MidiFile? Decode(byte[] data) {
         if (data == null || data.Length < 22) { return null; }
         if (data[0] != 77 || data[1] != 84 || data[2] != 104 || data[3] != 100) { return null; } // "MThd"
         long hdrLenL = MidiFile.ReadU32(data, 4);
@@ -103,7 +103,7 @@ public class MidiFile {
             if (pos + msgLen > end) { break; }
             byte[] slice = new byte[msgLen];
             NativeMemory.Copy((nint)slice, (nint)data + pos, msgLen);
-            MidiMessage msg = MidiMessage.Parse(slice);
+            MidiMessage? msg = MidiMessage.Parse(slice);
             if (msg != null) { mf.Events.Add(new MidiTrackEvent(delta, msg)); }
             pos = pos + msgLen;
         }

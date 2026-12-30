@@ -50,7 +50,7 @@ public class MidiMessage {
         return status | ((this.Data1 & 0x7F) << 8) | ((this.Data2 & 0x7F) << 16);
     }
 
-    public static MidiMessage Parse(byte[] raw) {
+    public static MidiMessage? Parse(byte[] raw) {
         if (raw == null || raw.Length < 2) { return null; }
         int status = raw[0] & 255;
         int typeBits = status & 0xF0;

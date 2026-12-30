@@ -15,7 +15,7 @@ public class MidiDevice : IDisposable {
     private int macClient = 0;
     private int macOutPort = 0;
     private int macDest = 0;
-    private List<MidiMessage> simSent;
+    private List<MidiMessage> simSent = new List<MidiMessage>();
 
     public MidiDevice(bool simulated = false) {
         this.simulated = simulated;
@@ -35,7 +35,7 @@ public class MidiDevice : IDisposable {
         }
     }
 
-    public MidiMessage LastSent() {
+    public MidiMessage? LastSent() {
         if (!this.simulated) { return null; }
         lock (this.sync) {
             return this.simSent.Count > 0 ? this.simSent[this.simSent.Count - 1] : null;
