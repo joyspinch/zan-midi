@@ -13,6 +13,7 @@ public class MidiDevice : IDisposable {
     private int macClient = 0;
     private int macOutPort = 0;
     private int macDest = 0;
+    private int linuxFd = -1;
     private List<MidiMessage> simSent = new List<MidiMessage>();
 
     public MidiDevice(bool simulated = false) {
@@ -106,7 +107,7 @@ public class MidiDevice : IDisposable {
                     idx = idx + 1;
                 }
             }
-        } catch { /* best-effort */ }
+        } catch (Exception catchEx) { Console.ErrorWriteLine("[MidiDevice] " + catchEx.Message); }
 #endif
         return ports;
     }
@@ -213,6 +214,34 @@ public class MidiDevice : IDisposable {
             this.winMidiOut = h;
             this.open = true;
             return true;
+#elif LINUX && !ANDROID && !OHOS
+            if (portIndex < 0) { return false; }
+            List<MidiPortInfo> ports = MidiDevice.ListPorts();
+            string devPath = "";
+            for (int i = 0; i < ports.Count; i = i + 1) {
+                if (ports[i].Index == portIndex && !ports[i].IsInput) {
+                    devPath = ports[i].Name;
+                    break;
+                }
+            }
+            if (devPath.Length == 0) { return false; }
+            nint libc = Interop.Load("libc.so.6");
+            if (libc == (nint)0) { return false; }
+            nint fnOpen = Interop.Symbol(libc, "open");
+            if (fnOpen == (nint)0) { return false; }
+            nint p = Marshal.StringToHGlobalUtf8(devPath);
+            if (p == (nint)0) { return false; }
+            int fd = -1;
+            try {
+                // O_WRONLY (1) | O_NONBLOCK (0x0800)
+                fd = NativeMemory.InvokeVariadic<int>(fnOpen, 2, p, 1 | 0x0800, 0);
+            } finally {
+                Marshal.FreeHGlobal(p);
+            }
+            if (fd < 0) { return false; }
+            this.linuxFd = fd;
+            this.open = true;
+            return true;
 #else
             return false;
 #endif
@@ -266,6 +295,23 @@ public class MidiDevice : IDisposable {
             nint fnSend = Interop.Symbol(mm, "midiOutShortMsg");
             if (fnSend == (nint)0) { return false; }
             return NativeMemory.InvokeWithCC<int>("c", fnSend, this.winMidiOut, message.ToPackedInt32()) == 0;
+#elif LINUX && !ANDROID && !OHOS
+            if (this.linuxFd < 0) { return false; }
+            byte[] raw = message.ToBytes();
+            if (raw == null || raw.Length == 0) { return false; }
+            nint libc = Interop.Load("libc.so.6");
+            if (libc == (nint)0) { return false; }
+            nint fnWrite = Interop.Symbol(libc, "write");
+            if (fnWrite == (nint)0) { return false; }
+            nint buf = NativeMemory.Alloc(raw.Length);
+            if (buf == (nint)0) { return false; }
+            try {
+                NativeMemory.Copy(buf, (nint)raw, raw.Length);
+                long wrote = NativeMemory.InvokeWithCC<long>("c", fnWrite, this.linuxFd, buf, (long)raw.Length);
+                return wrote == (long)raw.Length;
+            } finally {
+                NativeMemory.Free(buf);
+            }
 #else
             return false;
 #endif
@@ -307,6 +353,15 @@ public class MidiDevice : IDisposable {
                         if (fnClose != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnClose, this.winMidiOut); }
                     }
                     this.winMidiOut = (nint)0;
+                }
+#elif LINUX && !ANDROID && !OHOS
+                if (this.linuxFd >= 0) {
+                    nint libc = Interop.Load("libc.so.6");
+                    if (libc != (nint)0) {
+                        nint fnClose = Interop.Symbol(libc, "close");
+                        if (fnClose != (nint)0) { NativeMemory.InvokeWithCC<int>("c", fnClose, this.linuxFd); }
+                    }
+                    this.linuxFd = -1;
                 }
 #endif
             }
